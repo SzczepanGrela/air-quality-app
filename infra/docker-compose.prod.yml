@@ -1,0 +1,98 @@
+services:
+  airquality-db:
+    image: postgis/postgis:17-3.5
+    container_name: airquality-db
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      - airquality-db-data:/var/lib/postgresql/data
+    networks: [airquality-network]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 768m
+    cpus: 1.0
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.api
+    env_file: ../.env
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      airquality-db: { condition: service_healthy }
+    networks: [airquality-network]
+    restart: "no"
+    logging: *logging
+
+  airquality-api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.api
+    image: airquality-api:latest
+    container_name: airquality-api
+    restart: unless-stopped
+    env_file: ../.env
+    volumes:
+      - airquality-models:/data/models:ro
+      - airquality-tiles:/data/tiles
+    depends_on:
+      airquality-db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    networks: [airquality-network]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready')"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
+    cpus: 1.0
+    logging: *logging
+
+  airquality-worker:
+    image: airquality-api:latest
+    container_name: airquality-worker
+    restart: unless-stopped
+    command: ["python", "-m", "air_quality.worker"]
+    env_file: ../.env
+    volumes:
+      - airquality-models:/data/models
+      - airquality-tiles:/data/tiles
+    depends_on:
+      airquality-db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    networks: [airquality-network]
+    mem_limit: 1024m
+    cpus: 2.0
+    logging: *logging
+
+  airquality-frontend:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.frontend
+    image: airquality-frontend:latest
+    container_name: airquality-frontend
+    restart: unless-stopped
+    depends_on:
+      airquality-api: { condition: service_healthy }
+    networks: [airquality-network]
+    mem_limit: 128m
+    cpus: 0.25
+    logging: *logging
+
+networks:
+  airquality-network:
+    name: airquality-network
+
+volumes:
+  airquality-db-data:
+  airquality-models:
+  airquality-tiles:
+
