@@ -82,6 +82,18 @@ python -m air_quality.worker
 The frontend is available at `http://localhost:5173`; development API documentation is at
 `http://localhost:8000/api/docs`.
 
+To run the complete containerized stack for local acceptance testing:
+
+```bash
+docker compose \
+  -f infra/docker-compose.prod.yml \
+  -f infra/docker-compose.local.yml \
+  up -d
+```
+
+Open `http://localhost:8083`. Only the frontend reverse proxy is bound to localhost; the API and
+database remain isolated inside the Docker network.
+
 ## Verification
 
 ```bash
