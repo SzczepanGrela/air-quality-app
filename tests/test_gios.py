@@ -1,6 +1,9 @@
 from datetime import UTC
 
-from air_quality.gios import _sensor_fields, _station_fields, parse_gios_datetime
+import httpx
+import pytest
+from air_quality.config import Settings
+from air_quality.gios import GiosClient, _sensor_fields, _station_fields, parse_gios_datetime
 
 
 def test_naive_gios_time_is_interpreted_in_warsaw() -> None:
@@ -39,3 +42,25 @@ def test_parses_current_gios_v1_sensor_shape() -> None:
     )
     assert row is not None
     assert row["pollutant"] == "NO2"
+
+
+@pytest.mark.asyncio
+async def test_missing_current_series_is_not_retried() -> None:
+    calls = 0
+
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(400, json={"message": "Data not found"}, request=request)
+
+    settings = Settings(gios_base_url="https://example.test")
+    client = GiosClient(settings)
+    await client.client.aclose()
+    client.client = httpx.AsyncClient(
+        base_url=settings.gios_base_url, transport=httpx.MockTransport(unavailable)
+    )
+    async with client:
+        result = await client.measurements(42)
+
+    assert result == {}
+    assert calls == 1

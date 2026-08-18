@@ -55,6 +55,10 @@ class GiosClient:
                 return response.json()
             except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
                 last_error = exc
+                if isinstance(exc, httpx.HTTPStatusError):
+                    status = exc.response.status_code
+                    if status != 429 and status < 500:
+                        raise
                 if attempt < 2:
                     await asyncio.sleep(2**attempt)
         assert last_error is not None
@@ -83,7 +87,14 @@ class GiosClient:
         )
 
     async def measurements(self, sensor_id: int) -> dict[str, Any]:
-        result = await self._get(f"/data/getData/{sensor_id}", {"page": 0, "size": 100})
+        try:
+            result = await self._get(f"/data/getData/{sensor_id}", {"page": 0, "size": 100})
+        except httpx.HTTPStatusError as exc:
+            # GIOŚ retains sensors in the catalogue even when no current series is published.
+            # The endpoint reports those as 400; retrying cannot turn them into transient data.
+            if exc.response.status_code == 400:
+                return {}
+            raise
         return result if isinstance(result, dict) else {}
 
 
